@@ -1,5 +1,7 @@
 from rest_framework import viewsets
 from rest_framework.exceptions import ValidationError
+from rest_framework.generics import get_object_or_404
+
 from .models import TravelProject, ProjectPlace
 from .serializers import TravelProjectSerializer, ProjectPlaceSerializer
 
@@ -18,9 +20,13 @@ class ProjectPlaceViewset(viewsets.ModelViewSet):
     serializer_class = ProjectPlaceSerializer
 
     def get_queryset(self):
-        project_id = self.kwargs.get("project_id")
-        return ProjectPlace.objects.filter(project_id=project_id)
+        return ProjectPlace.objects.filter(project=self.get_project())
+
+    def get_project(self) -> TravelProject:
+        return get_object_or_404(
+            TravelProject,
+            pk=self.kwargs["project_id"]
+        )
 
     def perform_create(self, serializer):
-        project_id = self.kwargs.get("project_id")
-        serializer.save(project_id=project_id)
+        serializer.save(project_id=self.get_object())

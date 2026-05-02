@@ -1,12 +1,62 @@
+import requests
+from django.db import IntegrityError
 from rest_framework import serializers
-from .models import ProjectPlace, TravelProject
 
+from .models import ProjectPlace
+from .models import TravelProject
 
 
 class ProjectPlaceSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProjectPlace
         fields = ["id", "external_id", "title", "notes", "visited"]
+        read_only_fields = ["title"]
+
+    def validate(self, attrs):
+        # block update of external_id
+        if self.instance and "external_id" in attrs:
+            raise serializers.ValidationError({
+                "external_id": "Cannot be updated"
+            })
+
+        project = self.context["view"].get_project()
+
+        # --- 1. Max 10 places ---
+        if self.instance is None:  # only on create
+            if project.places.count() >= 10:
+                raise serializers.ValidationError("Max 10 places per project")
+
+        return attrs
+
+    def create(self, validated_data):
+        project_id = self.context["view"].kwargs["project_id"]
+
+        external_id = validated_data["external_id"]
+
+        # --- 3. External API validation ---
+        url = f"https://api.artic.edu/api/v1/artworks/{external_id}"
+        response = requests.get(url)
+
+        if response.status_code != 200:
+            raise serializers.ValidationError("Place not found in external API")
+
+        data = response.json()["data"]
+
+        # minimal caching
+        validated_data["title"] = data.get("title", "")
+
+        # ensure no duplication of keys
+        validated_data.pop("project", None)
+        validated_data.pop("project_id", None)
+
+        try:
+            return ProjectPlace.objects.create(
+                project_id=project_id,
+                **validated_data
+            )
+        except IntegrityError:
+            # I would rather catch a specific constraint...
+            raise serializers.ValidationError("Place already added to project")
 
 
 class TravelProjectSerializer(serializers.ModelSerializer):
