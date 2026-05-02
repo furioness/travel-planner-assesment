@@ -1,5 +1,5 @@
 import requests
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 from .models import ProjectPlace
@@ -35,7 +35,11 @@ class ProjectPlaceSerializer(serializers.ModelSerializer):
 
         # --- 3. External API validation ---
         url = f"https://api.artic.edu/api/v1/artworks/{external_id}"
-        response = requests.get(url)
+
+        try:
+            response = requests.get(url, timeout=5)
+        except requests.RequestException:
+            raise serializers.ValidationError("External API request failed")
 
         if response.status_code != 200:
             raise serializers.ValidationError("Place not found in external API")
@@ -82,24 +86,47 @@ class TravelProjectSerializer(serializers.ModelSerializer):
         return places.exists() and all(p.visited for p in places)
 
     def create(self, validated_data):
-        places_external_ids = self.initial_data.get("places", [])
+        external_ids = validated_data.pop("places", [])
 
-        project = TravelProject.objects.create(**validated_data)
+        if len(external_ids) > 10:
+            raise serializers.ValidationError("Max 10 places per project")
 
-        for place_id in places_external_ids:
+        if len(set(external_ids)) != len(external_ids):
+            raise serializers.ValidationError("Duplicate places in request")
 
-            url = f"https://api.artic.edu/api/v1/artworks/{place_id}"
-            response = requests.get(url)
+        places_to_title = {}
+
+        if external_ids:
+            ids_param = ",".join(map(str, external_ids))
+            url = f"https://api.artic.edu/api/v1/artworks/?ids={ids_param}"
+
+            try:
+                response = requests.get(url, timeout=5)
+            except requests.RequestException:
+                raise serializers.ValidationError("External API request failed")
 
             if response.status_code != 200:
-                raise serializers.ValidationError("Place not found in external API")
+                raise serializers.ValidationError("Failed to fetch places")
 
-            title = response.json()["data"].get("title", "")
+            data = response.json().get("data", [])
+            api_map = {item["id"]: item for item in data}
 
-            ProjectPlace.objects.create(
-                project=project,
-                external_id=place_id,
-                title=title
-            )
+            missing = set(external_ids) - set(api_map.keys())
+            if missing:
+                raise serializers.ValidationError(f"Invalid IDs: {list(missing)}")
+
+            places_to_title = {
+                i: api_map[i].get("title", "")
+                for i in external_ids
+            }
+
+        with transaction.atomic():
+            project = TravelProject.objects.create(**validated_data)
+
+            if places_to_title:
+                ProjectPlace.objects.bulk_create([
+                    ProjectPlace(project=project, external_id=i, title=t)
+                    for i, t in places_to_title.items()
+                ])
 
         return project
