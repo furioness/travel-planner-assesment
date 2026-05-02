@@ -60,12 +60,22 @@ class ProjectPlaceSerializer(serializers.ModelSerializer):
 
 
 class TravelProjectSerializer(serializers.ModelSerializer):
-    places = ProjectPlaceSerializer(many=True, read_only=True)
+    places = serializers.ListField(
+        child=serializers.IntegerField(),
+        required=False,
+        allow_empty=True,
+        write_only=True,
+    )
     is_completed = serializers.SerializerMethodField()
 
     class Meta:
         model = TravelProject
         fields = ["id", "name", "description", "start_date", "places", "is_completed"]
+        read_only_fields = ["is_completed"]
+        extra_kwargs = {
+            "description": {"required": False, "allow_blank": True},
+            "start_date": {"required": False, "allow_null": True},
+        }
 
     def get_is_completed(self, obj):
         places = obj.places.all()
