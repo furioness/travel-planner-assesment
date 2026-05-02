@@ -10,11 +10,11 @@ class BaseModel(models.Model):
 
 class TravelProject(BaseModel):
     name = models.TextField(blank=False, null=False)
-    description = models.TextField()
-    start_date = models.DateField()
     description = models.TextField(blank=True)
     start_date = models.DateField(blank=True, null=True)
 
+    class Meta:
+        ordering = ("id",)
 
 
 class ProjectPlace(BaseModel):
@@ -26,6 +26,4 @@ class ProjectPlace(BaseModel):
 
     class Meta:
         unique_together = ('project', 'external_id')
-        # TODO: max 10 places per project
-        # TODO: restrict deletion if any visited per project
-
+        ordering = ("id",)
