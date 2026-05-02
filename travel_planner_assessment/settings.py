@@ -121,6 +121,9 @@ USE_TZ = True
 STATIC_URL = 'static/'
 STATIC_ROOT = 'static/'
 
+ARTIC_API_TIMEOUT_SECONDS = 5
+ARTIC_ARTWORK_REFRESH_TTL_SECONDS = 60 * 60 * 24
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",

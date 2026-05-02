@@ -27,7 +27,7 @@ class ProjectPlaceViewset(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return ProjectPlace.objects.filter(project=self.get_project())
+        return ProjectPlace.objects.select_related("artwork").filter(project=self.get_project())
 
     def get_project(self) -> TravelProject:
         return get_object_or_404(

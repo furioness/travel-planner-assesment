@@ -2,11 +2,12 @@ from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import override_settings
+from django.test import TestCase, override_settings
 from rest_framework import status
 from rest_framework.test import APITransactionTestCase
 
-from .models import ProjectPlace, TravelProject
+from . import services
+from .models import Artwork, ProjectPlace, TravelProject
 
 User = get_user_model()
 
@@ -27,7 +28,7 @@ class TravelApiTests(APITransactionTestCase):
         self.user = User.objects.create_user(username="alice", password="password123")
         self.other_user = User.objects.create_user(username="bob", password="password123")
         self.requests_get_patcher = patch(
-            "travel.serializers.requests.get",
+            "travel.services.requests.get",
             side_effect=self.mock_artic_api,
         )
         self.requests_get_patcher.start()
@@ -79,9 +80,10 @@ class TravelApiTests(APITransactionTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         project = TravelProject.objects.get(pk=response.data["id"])
+        self.assertEqual(Artwork.objects.count(), 2)
         self.assertEqual(project.places.count(), 2)
         self.assertCountEqual(
-            list(project.places.values_list("external_id", flat=True)),
+            list(project.places.values_list("artwork__external_id", flat=True)),
             [1, 2],
         )
 
@@ -113,6 +115,7 @@ class TravelApiTests(APITransactionTestCase):
             description="",
             start_date=None,
         )
+        artwork = Artwork.objects.create(external_id=1, title="Artwork 1")
 
         create_response = self.client.post(
             f"/api/projects/{project.pk}/places/",
@@ -130,6 +133,7 @@ class TravelApiTests(APITransactionTestCase):
         detail_response = self.client.get(f"/api/projects/{project.pk}/places/{place_id}/")
         self.assertEqual(detail_response.status_code, status.HTTP_200_OK)
         self.assertEqual(detail_response.data["notes"], "First stop")
+        self.assertEqual(detail_response.data["title"], artwork.title)
 
     def test_add_place_rejects_duplicate_external_id(self):
         project = TravelProject.objects.create(
@@ -138,7 +142,8 @@ class TravelApiTests(APITransactionTestCase):
             description="",
             start_date=None,
         )
-        ProjectPlace.objects.create(project=project, external_id=1, title="Artwork 1", notes="")
+        artwork = Artwork.objects.create(external_id=1, title="Artwork 1")
+        ProjectPlace.objects.create(project=project, artwork=artwork, notes="")
 
         response = self.client.post(
             f"/api/projects/{project.pk}/places/",
@@ -157,10 +162,10 @@ class TravelApiTests(APITransactionTestCase):
             start_date=None,
         )
         for external_id in range(1, 11):
+            artwork = Artwork.objects.create(external_id=external_id, title=f"Artwork {external_id}")
             ProjectPlace.objects.create(
                 project=project,
-                external_id=external_id,
-                title=f"Artwork {external_id}",
+                artwork=artwork,
                 notes="",
             )
 
@@ -180,17 +185,17 @@ class TravelApiTests(APITransactionTestCase):
             description="",
             start_date=None,
         )
+        first_artwork = Artwork.objects.create(external_id=1, title="Artwork 1")
+        second_artwork = Artwork.objects.create(external_id=2, title="Artwork 2")
         first_place = ProjectPlace.objects.create(
             project=project,
-            external_id=1,
-            title="Artwork 1",
+            artwork=first_artwork,
             notes="A",
             visited=False,
         )
         second_place = ProjectPlace.objects.create(
             project=project,
-            external_id=2,
-            title="Artwork 2",
+            artwork=second_artwork,
             notes="B",
             visited=False,
         )
@@ -224,10 +229,10 @@ class TravelApiTests(APITransactionTestCase):
             description="",
             start_date=None,
         )
+        artwork = Artwork.objects.create(external_id=1, title="Artwork 1")
         place = ProjectPlace.objects.create(
             project=project,
-            external_id=1,
-            title="Artwork 1",
+            artwork=artwork,
             notes="A",
             visited=False,
         )
@@ -240,7 +245,7 @@ class TravelApiTests(APITransactionTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         place.refresh_from_db()
-        self.assertEqual(place.external_id, 1)
+        self.assertEqual(place.artwork.external_id, 1)
 
     def test_delete_project_is_blocked_when_any_place_is_visited(self):
         project = TravelProject.objects.create(
@@ -249,10 +254,10 @@ class TravelApiTests(APITransactionTestCase):
             description="",
             start_date=None,
         )
+        artwork = Artwork.objects.create(external_id=1, title="Artwork 1")
         ProjectPlace.objects.create(
             project=project,
-            external_id=1,
-            title="Artwork 1",
+            artwork=artwork,
             notes="Visited",
             visited=True,
         )
@@ -269,10 +274,10 @@ class TravelApiTests(APITransactionTestCase):
             description="",
             start_date=None,
         )
+        artwork = Artwork.objects.create(external_id=1, title="Artwork 1")
         ProjectPlace.objects.create(
             project=project,
-            external_id=1,
-            title="Artwork 1",
+            artwork=artwork,
             notes="Planned",
             visited=False,
         )
@@ -318,10 +323,10 @@ class TravelApiTests(APITransactionTestCase):
             description="",
             start_date=None,
         )
+        artwork = Artwork.objects.create(external_id=1, title="Artwork 1")
         place = ProjectPlace.objects.create(
             project=other_project,
-            external_id=1,
-            title="Artwork 1",
+            artwork=artwork,
             notes="Hidden",
             visited=False,
         )
@@ -329,3 +334,57 @@ class TravelApiTests(APITransactionTestCase):
         response = self.client.get(f"/api/projects/{other_project.pk}/places/{place.pk}/")
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class ArtworkServiceTests(TestCase):
+    def test_get_artwork_uses_stored_artwork_without_fetching_api(self):
+        stored_artwork = Artwork.objects.create(
+            external_id=1,
+            title="Cached artwork",
+        )
+
+        with patch("travel.services._fetch_artworks") as fetch_artworks:
+            artwork = services.get_artwork(1)
+
+        fetch_artworks.assert_not_called()
+        self.assertEqual(artwork.pk, stored_artwork.pk)
+        self.assertEqual(artwork.title, "Cached artwork")
+
+    @override_settings(ARTIC_ARTWORK_REFRESH_TTL_SECONDS=0)
+    def test_get_artwork_refreshes_stale_artwork_when_remote_data_changes(self):
+        stored_artwork = Artwork.objects.create(
+            external_id=1,
+            title="Old title",
+        )
+        project = TravelProject.objects.create(name="Rome", description="", start_date=None)
+        project_place = ProjectPlace.objects.create(
+            project=project,
+            artwork=stored_artwork,
+            notes="",
+        )
+
+        with patch(
+            "travel.services._fetch_artworks",
+            return_value={1: {"id": 1, "title": "Fresh title"}},
+        ):
+            artwork = services.get_artwork(1)
+
+        stored_artwork.refresh_from_db()
+        project_place.refresh_from_db()
+        self.assertEqual(artwork.title, "Fresh title")
+        self.assertEqual(stored_artwork.title, "Fresh title")
+        self.assertEqual(project_place.artwork.title, "Fresh title")
+
+    @override_settings(ARTIC_ARTWORK_REFRESH_TTL_SECONDS=0)
+    def test_get_artwork_keeps_stale_artwork_when_remote_item_is_missing(self):
+        stored_artwork = Artwork.objects.create(
+            external_id=1,
+            title="Old title",
+        )
+
+        with patch("travel.services._fetch_artworks", return_value={}):
+            artwork = services.get_artwork(1)
+
+        stored_artwork.refresh_from_db()
+        self.assertEqual(artwork.title, "Old title")
+        self.assertEqual(stored_artwork.title, "Old title")

@@ -1,12 +1,15 @@
-import requests
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 from .models import ProjectPlace
 from .models import TravelProject
+from . import services
 
 
 class ProjectPlaceSerializer(serializers.ModelSerializer):
+    external_id = serializers.IntegerField(required=True, write_only=True)
+    title = serializers.CharField(source="artwork.title", read_only=True)
+
     class Meta:
         model = ProjectPlace
         fields = ["id", "external_id", "title", "notes", "visited"]
@@ -30,24 +33,14 @@ class ProjectPlaceSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         project_id = self.context["view"].kwargs["project_id"]
-
-        external_id = validated_data["external_id"]
-
-        # --- 3. External API validation ---
-        url = f"https://api.artic.edu/api/v1/artworks/{external_id}"
+        external_id = validated_data.pop("external_id")
 
         try:
-            response = requests.get(url, timeout=5)
-        except requests.RequestException:
-            raise serializers.ValidationError("External API request failed")
-
-        if response.status_code != 200:
+            artwork = services.get_artwork(external_id)
+        except services.ArtworkNotFoundError:
             raise serializers.ValidationError("Place not found in external API")
-
-        data = response.json()["data"]
-
-        # minimal caching
-        validated_data["title"] = data.get("title", "")
+        except services.ArtworkLookupError as exc:
+            raise serializers.ValidationError(str(exc))
 
         # ensure no duplication of keys
         validated_data.pop("project", None)
@@ -56,11 +49,17 @@ class ProjectPlaceSerializer(serializers.ModelSerializer):
         try:
             return ProjectPlace.objects.create(
                 project_id=project_id,
+                artwork=artwork,
                 **validated_data
             )
         except IntegrityError:
             # I would rather catch a specific constraint...
             raise serializers.ValidationError("Place already added to project")
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        representation["external_id"] = instance.artwork.external_id
+        return representation
 
 
 class TravelProjectSerializer(serializers.ModelSerializer):
@@ -94,39 +93,23 @@ class TravelProjectSerializer(serializers.ModelSerializer):
         if len(set(external_ids)) != len(external_ids):
             raise serializers.ValidationError("Duplicate places in request")
 
-        places_to_title = {}
+        artworks = {}
 
         if external_ids:
-            ids_param = ",".join(map(str, external_ids))
-            url = f"https://api.artic.edu/api/v1/artworks/?ids={ids_param}"
-
             try:
-                response = requests.get(url, timeout=5)
-            except requests.RequestException:
-                raise serializers.ValidationError("External API request failed")
-
-            if response.status_code != 200:
-                raise serializers.ValidationError("Failed to fetch places")
-
-            data = response.json().get("data", [])
-            api_map = {item["id"]: item for item in data}
-
-            missing = set(external_ids) - set(api_map.keys())
-            if missing:
-                raise serializers.ValidationError(f"Invalid IDs: {list(missing)}")
-
-            places_to_title = {
-                i: api_map[i].get("title", "")
-                for i in external_ids
-            }
+                artworks = services.get_artworks(external_ids)
+            except services.ArtworkNotFoundError as exc:
+                raise serializers.ValidationError(f"Invalid IDs: {exc.external_ids}")
+            except services.ArtworkLookupError as exc:
+                raise serializers.ValidationError(str(exc))
 
         with transaction.atomic():
             project = TravelProject.objects.create(**validated_data)
 
-            if places_to_title:
+            if artworks:
                 ProjectPlace.objects.bulk_create([
-                    ProjectPlace(project=project, external_id=i, title=t)
-                    for i, t in places_to_title.items()
+                    ProjectPlace(project=project, artwork=artworks[i])
+                    for i in external_ids
                 ])
 
         return project
