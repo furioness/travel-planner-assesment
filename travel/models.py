@@ -12,6 +12,9 @@ class TravelProject(BaseModel):
     name = models.TextField(blank=False, null=False)
     description = models.TextField()
     start_date = models.DateField()
+    description = models.TextField(blank=True)
+    start_date = models.DateField(blank=True, null=True)
+
 
 
 class ProjectPlace(BaseModel):
