@@ -1,3 +1,4 @@
+import base64
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
@@ -33,7 +34,8 @@ class TravelApiTests(APITransactionTestCase):
         )
         self.requests_get_patcher.start()
         self.addCleanup(self.requests_get_patcher.stop)
-        self.client.force_login(self.user)
+        credentials = base64.b64encode(b"alice:password123").decode()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Basic {credentials}")
 
     def mock_artic_api(self, url, timeout=5):
         parsed_url = urlparse(url)
@@ -288,11 +290,11 @@ class TravelApiTests(APITransactionTestCase):
         self.assertFalse(TravelProject.objects.filter(pk=project.pk).exists())
 
     def test_project_endpoints_require_authentication(self):
-        self.client.logout()
+        self.client.credentials()
 
         response = self.client.get("/api/projects/")
 
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_projects_are_scoped_to_authenticated_user(self):
         own_project = TravelProject.objects.create(
