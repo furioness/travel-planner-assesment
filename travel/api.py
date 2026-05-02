@@ -29,4 +29,5 @@ class ProjectPlaceViewset(viewsets.ModelViewSet):
         )
 
     def perform_create(self, serializer):
-        serializer.save(project_id=self.get_object())
+        project_id = self.kwargs.get("project_id")
+        serializer.save(project_id=project_id)
