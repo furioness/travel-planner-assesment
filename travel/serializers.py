@@ -61,7 +61,35 @@ class ProjectPlaceSerializer(serializers.ModelSerializer):
 
 class TravelProjectSerializer(serializers.ModelSerializer):
     places = ProjectPlaceSerializer(many=True, read_only=True)
+    is_completed = serializers.SerializerMethodField()
 
     class Meta:
         model = TravelProject
-        fields = ["id", "name", "description", "start_date", "places"]
+        fields = ["id", "name", "description", "start_date", "places", "is_completed"]
+
+    def get_is_completed(self, obj):
+        places = obj.places.all()
+        return places.exists() and all(p.visited for p in places)
+
+    def create(self, validated_data):
+        places_external_ids = self.initial_data.get("places", [])
+
+        project = TravelProject.objects.create(**validated_data)
+
+        for place_id in places_external_ids:
+
+            url = f"https://api.artic.edu/api/v1/artworks/{place_id}"
+            response = requests.get(url)
+
+            if response.status_code != 200:
+                raise serializers.ValidationError("Place not found in external API")
+
+            title = response.json()["data"].get("title", "")
+
+            ProjectPlace.objects.create(
+                project=project,
+                external_id=place_id,
+                title=title
+            )
+
+        return project
