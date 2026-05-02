@@ -1,11 +1,14 @@
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITransactionTestCase
 
 from .models import ProjectPlace, TravelProject
+
+User = get_user_model()
 
 
 class MockArticResponse:
@@ -21,12 +24,15 @@ class MockArticResponse:
 class TravelApiTests(APITransactionTestCase):
     def setUp(self):
         self.available_ids = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+        self.user = User.objects.create_user(username="alice", password="password123")
+        self.other_user = User.objects.create_user(username="bob", password="password123")
         self.requests_get_patcher = patch(
             "travel.serializers.requests.get",
             side_effect=self.mock_artic_api,
         )
         self.requests_get_patcher.start()
         self.addCleanup(self.requests_get_patcher.stop)
+        self.client.force_login(self.user)
 
     def mock_artic_api(self, url, timeout=5):
         parsed_url = urlparse(url)
@@ -66,6 +72,7 @@ class TravelApiTests(APITransactionTestCase):
         self.assertEqual(response.data["name"], "Simple trip")
         self.assertEqual(response.data["description"], "")
         self.assertIsNone(response.data["start_date"])
+        self.assertEqual(TravelProject.objects.get(pk=response.data["id"]).owner, self.user)
 
     def test_create_project_with_places_in_single_request(self):
         response = self.create_project(places=[1, 2])
@@ -100,7 +107,12 @@ class TravelApiTests(APITransactionTestCase):
         self.assertEqual(ProjectPlace.objects.count(), 0)
 
     def test_add_place_list_places_and_get_single_place(self):
-        project = TravelProject.objects.create(name="Rome", description="", start_date=None)
+        project = TravelProject.objects.create(
+            owner=self.user,
+            name="Rome",
+            description="",
+            start_date=None,
+        )
 
         create_response = self.client.post(
             f"/api/projects/{project.pk}/places/",
@@ -120,7 +132,12 @@ class TravelApiTests(APITransactionTestCase):
         self.assertEqual(detail_response.data["notes"], "First stop")
 
     def test_add_place_rejects_duplicate_external_id(self):
-        project = TravelProject.objects.create(name="Rome", description="", start_date=None)
+        project = TravelProject.objects.create(
+            owner=self.user,
+            name="Rome",
+            description="",
+            start_date=None,
+        )
         ProjectPlace.objects.create(project=project, external_id=1, title="Artwork 1", notes="")
 
         response = self.client.post(
@@ -133,7 +150,12 @@ class TravelApiTests(APITransactionTestCase):
         self.assertEqual(project.places.count(), 1)
 
     def test_add_place_rejects_when_project_already_has_ten_places(self):
-        project = TravelProject.objects.create(name="Rome", description="", start_date=None)
+        project = TravelProject.objects.create(
+            owner=self.user,
+            name="Rome",
+            description="",
+            start_date=None,
+        )
         for external_id in range(1, 11):
             ProjectPlace.objects.create(
                 project=project,
@@ -152,7 +174,12 @@ class TravelApiTests(APITransactionTestCase):
         self.assertEqual(project.places.count(), 10)
 
     def test_update_place_marks_project_completed_when_all_places_are_visited(self):
-        project = TravelProject.objects.create(name="Rome", description="", start_date=None)
+        project = TravelProject.objects.create(
+            owner=self.user,
+            name="Rome",
+            description="",
+            start_date=None,
+        )
         first_place = ProjectPlace.objects.create(
             project=project,
             external_id=1,
@@ -191,7 +218,12 @@ class TravelApiTests(APITransactionTestCase):
         self.assertTrue(project_response.data["is_completed"])
 
     def test_update_place_rejects_external_id_change(self):
-        project = TravelProject.objects.create(name="Rome", description="", start_date=None)
+        project = TravelProject.objects.create(
+            owner=self.user,
+            name="Rome",
+            description="",
+            start_date=None,
+        )
         place = ProjectPlace.objects.create(
             project=project,
             external_id=1,
@@ -211,7 +243,12 @@ class TravelApiTests(APITransactionTestCase):
         self.assertEqual(place.external_id, 1)
 
     def test_delete_project_is_blocked_when_any_place_is_visited(self):
-        project = TravelProject.objects.create(name="Rome", description="", start_date=None)
+        project = TravelProject.objects.create(
+            owner=self.user,
+            name="Rome",
+            description="",
+            start_date=None,
+        )
         ProjectPlace.objects.create(
             project=project,
             external_id=1,
@@ -226,7 +263,12 @@ class TravelApiTests(APITransactionTestCase):
         self.assertTrue(TravelProject.objects.filter(pk=project.pk).exists())
 
     def test_delete_project_succeeds_when_no_places_are_visited(self):
-        project = TravelProject.objects.create(name="Rome", description="", start_date=None)
+        project = TravelProject.objects.create(
+            owner=self.user,
+            name="Rome",
+            description="",
+            start_date=None,
+        )
         ProjectPlace.objects.create(
             project=project,
             external_id=1,
@@ -239,3 +281,51 @@ class TravelApiTests(APITransactionTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(TravelProject.objects.filter(pk=project.pk).exists())
+
+    def test_project_endpoints_require_authentication(self):
+        self.client.logout()
+
+        response = self.client.get("/api/projects/")
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_projects_are_scoped_to_authenticated_user(self):
+        own_project = TravelProject.objects.create(
+            owner=self.user,
+            name="Mine",
+            description="",
+            start_date=None,
+        )
+        other_project = TravelProject.objects.create(
+            owner=self.other_user,
+            name="Theirs",
+            description="",
+            start_date=None,
+        )
+
+        list_response = self.client.get("/api/projects/")
+        self.assertEqual(list_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(list_response.data["count"], 1)
+        self.assertEqual(list_response.data["results"][0]["id"], own_project.pk)
+
+        detail_response = self.client.get(f"/api/projects/{other_project.pk}/")
+        self.assertEqual(detail_response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_project_places_are_scoped_to_authenticated_user(self):
+        other_project = TravelProject.objects.create(
+            owner=self.other_user,
+            name="Theirs",
+            description="",
+            start_date=None,
+        )
+        place = ProjectPlace.objects.create(
+            project=other_project,
+            external_id=1,
+            title="Artwork 1",
+            notes="Hidden",
+            visited=False,
+        )
+
+        response = self.client.get(f"/api/projects/{other_project.pk}/places/{place.pk}/")
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

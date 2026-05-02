@@ -1,14 +1,20 @@
-from rest_framework import viewsets
+from rest_framework import permissions, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import get_object_or_404
 
 from .models import TravelProject, ProjectPlace
-from .serializers import TravelProjectSerializer, ProjectPlaceSerializer
+from .serializers import ProjectPlaceSerializer, TravelProjectSerializer
 
 class TravelProjectViewset(viewsets.ModelViewSet):
     model = TravelProject
-    queryset = TravelProject.objects.all()
     serializer_class = TravelProjectSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return TravelProject.objects.filter(owner=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(owner=self.request.user)
 
     def perform_destroy(self, instance):
         if instance.places.filter(visited=True).exists():
@@ -18,6 +24,7 @@ class TravelProjectViewset(viewsets.ModelViewSet):
 
 class ProjectPlaceViewset(viewsets.ModelViewSet):
     serializer_class = ProjectPlaceSerializer
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
         return ProjectPlace.objects.filter(project=self.get_project())
@@ -25,7 +32,8 @@ class ProjectPlaceViewset(viewsets.ModelViewSet):
     def get_project(self) -> TravelProject:
         return get_object_or_404(
             TravelProject,
-            pk=self.kwargs["project_id"]
+            pk=self.kwargs["project_id"],
+            owner=self.request.user,
         )
 
     def perform_create(self, serializer):

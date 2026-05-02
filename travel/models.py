@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -9,6 +10,13 @@ class BaseModel(models.Model):
 
 
 class TravelProject(BaseModel):
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="travel_projects",
+        null=True,
+        blank=True,
+    )
     name = models.TextField(blank=False, null=False)
     description = models.TextField(blank=True)
     start_date = models.DateField(blank=True, null=True)
