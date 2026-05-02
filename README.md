@@ -33,7 +33,6 @@ For Postman and CLI usage, use **Basic Authentication**.
 - Username: your Django user username
 - Password: your Django user password
 
-Session login/logout endpoints exist, but they are not the recommended path for API clients.
 
 ## Postman
 
@@ -90,8 +89,6 @@ uv run python manage.py test
 ### Auth
 
 - `POST /api/auth/register/`
-- `POST /api/auth/login/`
-- `POST /api/auth/logout/`
 
 ### Projects
 
