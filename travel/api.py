@@ -1,4 +1,5 @@
 from rest_framework import viewsets
+from rest_framework.exceptions import ValidationError
 from .models import TravelProject, ProjectPlace
 from .serializers import TravelProjectSerializer, ProjectPlaceSerializer
 
@@ -6,6 +7,11 @@ class TravelProjectViewset(viewsets.ModelViewSet):
     model = TravelProject
     queryset = TravelProject.objects.all()
     serializer_class = TravelProjectSerializer
+
+    def perform_destroy(self, instance):
+        if instance.places.filter(visited=True).exists():
+            raise ValidationError("Cannot delete project with visited places")
+        instance.delete()
 
 
 class ProjectPlaceViewset(viewsets.ModelViewSet):
